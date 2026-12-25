@@ -1,8 +1,8 @@
-/* 브이로그 카메라 서비스 워커
+/* 브이로그 스튜디오(v3) 서비스 워커
    - 화면(HTML)은 네트워크 우선 → 새로 배포하면 바로 반영
-   - 아이콘·폰트·매니페스트는 캐시 우선 → 오프라인에서도 실행
+   - 아이콘·폰트·샘플 컷은 캐시 우선 → 오프라인에서도 실행
    - 캐시 이름의 버전을 올리면 예전 캐시는 자동 삭제 */
-var VERSION = 'vlogcam-2026-12-21-v3';
+var VERSION = 'vlogcam-2026-12-25-v4';
 var CORE = [
   './',
   './index.html',
@@ -12,9 +12,15 @@ var CORE = [
   './icon-512.png',
   './icon-maskable-512.png',
   './apple-touch-icon.png',
-  './assets/fonts/NotoSansKR-Regular.subset.woff2',
-  './assets/fonts/NotoSansKR-Medium.subset.woff2',
-  './assets/fonts/NotoSansKR-Bold.subset.woff2'
+  './assets/fonts/PretendardVariable.woff2',
+  './assets/clips/01-taean-sunset.jpg',
+  './assets/clips/02-window-latte.jpg',
+  './assets/clips/03-cat-nap.jpg',
+  './assets/clips/04-breakwater-walk.jpg',
+  './assets/clips/05-evening-alley.jpg',
+  './assets/clips/sample-breakwater.mp4',
+  './assets/clips/sample-taean-sunset.mp4',
+  './assets/clips/sample-evening-alley.mp4'
 ];
 
 self.addEventListener('install', function(e){
