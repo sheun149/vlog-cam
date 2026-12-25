@@ -344,7 +344,9 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radiu
 /* toast */
 .toast{position:fixed;left:50%;bottom:calc(76px + env(safe-area-inset-bottom));transform:translate(-50%,8px);background:#1D1D21;
   border:1px solid rgba(255,255,255,.1);color:#fff;font-size:12px;font-weight:550;padding:9px 14px;border-radius:20px;opacity:0;
-  pointer-events:none;transition:opacity .2s, transform .2s;z-index:120;white-space:nowrap;max-width:calc(100% - 32px);overflow:hidden;text-overflow:ellipsis;}
+  pointer-events:none;transition:opacity .2s, transform .2s;z-index:120;white-space:normal;text-align:center;line-height:1.4;word-break:keep-all;
+  width:max-content;max-width:calc(100% - 32px);overflow:hidden;text-overflow:ellipsis;}
+@supports not (width:max-content){ .toast{white-space:nowrap} }
 .toast.on{opacity:1;transform:translate(-50%,0)}
 
 /* ── Desktop-only elements hidden on mobile ── */
@@ -969,7 +971,7 @@ const DB = (function(){
     isOk: () => ok,
     getAll: s => P(st(s, 'readonly').getAll()),
     get: (s, k) => P(st(s, 'readonly').get(k)),
-    put: (s, o) => { if (!ok) return Promise.resolve(); try { return P(st(s, 'readwrite').put(o)).catch(() => {}); } catch(e){ return Promise.resolve(); } },
+    put: (s, o) => { if (!ok) return Promise.resolve(false); try { return P(st(s, 'readwrite').put(o)).then(() => true, () => false); } catch(e){ return Promise.resolve(false); } },
     del: (s, k) => { if (!ok) return Promise.resolve(); try { return P(st(s, 'readwrite').delete(k)).catch(() => {}); } catch(e){ return Promise.resolve(); } }
   };
 })();
@@ -1099,9 +1101,11 @@ function fmtTC(t){ t = Math.max(0, t); const m = Math.floor(t/60); const s = t -
 function fmtSec(s){ return Math.max(0, s).toFixed(1).padStart(4,'0'); }
 function fmtClock(s){ s = Math.floor(s); return String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); }
 function estSize(){ const r = state.proj.res, f = state.proj.fps; return ((BITRATE[r] && BITRATE[r][f]) || 12) * totalDur() / 8; }
-function toast(msg){
+function toast(msg, ms){
   toastEl.textContent = msg; toastEl.classList.add('on');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 2100);
+  clearTimeout(toastTimer);
+  const dur = ms || Math.min(4200, Math.max(2100, 1500 + String(msg).length * 45));
+  toastTimer = setTimeout(() => toastEl.classList.remove('on'), dur);
 }
 function fmtMB(n){ return (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + ' MB'; }
 
@@ -1804,11 +1808,11 @@ function handleTool(tool){
     case 'del': doDelete(); break;
   }
 }
-function addClipRecord(c){
+function addClipRecord(c, persist){
   allClips.push(c);
   state.clips.push(c);
   c.order = state.clips.length - 1;
-  DB.put('clips', c);
+  if (persist !== false) DB.put('clips', c);
   scheduleSave();
 }
 function doAgain(){
@@ -2510,81 +2514,225 @@ function makeThumbFromDrawable(el, sw, sh){
     return c.toDataURL('image/jpeg', 0.62);
   } catch(e){ return ''; }
 }
-function probeImage(blob){
-  return new Promise(res => {
-    const url = URL.createObjectURL(blob);
+/* ── 파일 읽기 유틸: iOS Safari/WKWebView에서도 어떤 단계도 영원히 멈추지 않게 시간 제한을 둔다 ── */
+const IMG_DECODE_TIMEOUT = 6000;
+const V_READ_TIMEOUT = 45000;
+const IMG_CLONE_CAP = 80 * 1024 * 1024;      // 사진은 이 크기까지 바이트 복사본으로 보관
+const VIDEO_CLONE_CAP = 150 * 1024 * 1024;  // 영상은 이 크기까지 복사본, 더 크면 원본 File 유지
+const MIME_EXT = { jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp', gif:'image/gif', heic:'image/heic', heif:'image/heif', bmp:'image/bmp', avif:'image/avif', mp4:'video/mp4', mov:'video/quicktime', m4v:'video/x-m4v', webm:'video/webm', mkv:'video/x-matroska' };
+
+function withTimeout(p, ms, tag){
+  return new Promise((res, rej) => {
+    let done = false;
+    const to = setTimeout(() => { if (done) return; done = true; rej(new Error(tag || 'timeout')); }, ms);
+    Promise.resolve(p).then(v => { if (done) return; done = true; clearTimeout(to); res(v); },
+      e => { if (done) return; done = true; clearTimeout(to); rej(e); });
+  });
+}
+function guessMime(name, fallback){
+  const m = /\.([a-z0-9]+)$/i.exec(String(name || ''));
+  return (m && MIME_EXT[m[1].toLowerCase()]) || fallback || '';
+}
+/* 선택한 파일을 이 페이지가 소유한 새 Blob으로 먼저 복사한다.
+   iOS는 <input type="file">의 File이 input.value 초기화 등으로 무효화될 수 있어, 바이트를 미리 떠 둬야 읽기·보관함 저장이 실패하지 않는다. */
+async function materializeMedia(file, kind){
+  const nm = file.name || '';
+  const type = (file.type || '').toLowerCase();
+  const mime = type || guessMime(nm, kind === 'video' ? 'video/mp4' : 'image/jpeg');
+  const size = Number(file.size) || 0;
+  const cap = kind === 'video' ? VIDEO_CLONE_CAP : IMG_CLONE_CAP;
+  if (typeof file.arrayBuffer !== 'function') return { blob: file, mime, cloned: false };
+  if (size && size > cap) return { blob: file, mime, cloned: false };
+  let buf;
+  try {
+    buf = await withTimeout(file.arrayBuffer(), kind === 'video' ? V_READ_TIMEOUT : 15000, 'timeout');
+  } catch(e){
+    throw new Error('파일을 읽지 못했어요 · 다시 선택해 주세요');
+  }
+  if (!buf || !buf.byteLength) throw new Error('파일이 비어 있어요 · 다른 사진·영상으로 다시 시도해 주세요');
+  return { blob: new Blob([buf], { type: mime }), mime, cloned: true };
+}
+/* 이미지는 딱 한 번만 디코드한다. <img>가 실패하면 createImageBitmap으로 한 번 더 시도한다.
+   성공·실패와 상관없이 6초 안에 반드시 끝난다. 반환: { ok, im, w, h, url, isBitmap, err } */
+function decodeImageBlob(blob){
+  const first = new Promise(res => {
+    let url = '';
+    try { url = URL.createObjectURL(blob); } catch(e){ res({ ok:false, err: e, url:'' }); return; }
     const im = new Image();
-    im.onload = () => res({ w: im.naturalWidth || 9, h: im.naturalHeight || 16, url });
-    im.onerror = () => res({ w: 9, h: 16, url });
-    im.src = url;
+    let done = false;
+    const fin = (ok, err) => {
+      if (done) return; done = true; clearTimeout(to);
+      im.onload = null; im.onerror = null;
+      res({ ok, im, w: ok ? (im.naturalWidth || 0) : 0, h: ok ? (im.naturalHeight || 0) : 0, url, err: err || null });
+    };
+    const to = setTimeout(() => fin(false, new Error('timeout')), IMG_DECODE_TIMEOUT);
+    im.onload = () => fin((im.naturalWidth || 0) > 0 && (im.naturalHeight || 0) > 0, null);
+    im.onerror = () => fin(false, new Error('decode'));
+    try { im.src = url; } catch(e){ fin(false, e); }
+  });
+  return first.then(async r => {
+    if (r.ok) return r;
+    if (r.url){ try { URL.revokeObjectURL(r.url); } catch(e){} r.url = ''; }
+    if (typeof createImageBitmap === 'function'){
+      try {
+        const bm = await withTimeout(createImageBitmap(blob), 4000, 'timeout');
+        if (bm && bm.width > 0 && bm.height > 0) return { ok:true, im: bm, w: bm.width, h: bm.height, url:'', isBitmap:true };
+        try { if (bm && bm.close) bm.close(); } catch(e){}
+      } catch(e){}
+    }
+    return r;
   });
 }
 function probeVideo(blob){
   return new Promise(res => {
-    const url = URL.createObjectURL(blob);
-    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
+    let url = '';
+    try { url = URL.createObjectURL(blob); } catch(e){ res({ url:'', w:540, h:960, dur:0, ok:false }); return; }
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'metadata';
     let done = false;
-    const fin = ok => { if (done) return; done = true; try { v.pause(); } catch(e){}
-      res({ url, w: v.videoWidth || 540, h: v.videoHeight || 960, dur: (isFinite(v.duration) && v.duration > 0) ? v.duration : 0, ok }); };
-    const to = setTimeout(() => fin(false), 4000);
-    v.addEventListener('loadedmetadata', () => { clearTimeout(to); fin(true); }, {once:true});
-    v.addEventListener('error', () => { clearTimeout(to); fin(false); }, {once:true});
-    v.src = url; try { v.load(); } catch(e){}
+    const fin = ok => {
+      if (done) return; done = true; clearTimeout(to);
+      const out = { url, w: v.videoWidth || 540, h: v.videoHeight || 960, dur: (isFinite(v.duration) && v.duration > 0) ? v.duration : 0, ok };
+      try { v.pause(); } catch(e){}
+      try { v.removeAttribute('src'); v.load(); } catch(e){}
+      res(out);
+    };
+    const to = setTimeout(() => fin(false), 5000);
+    v.addEventListener('loadedmetadata', () => fin(true), {once:true});
+    v.addEventListener('error', () => fin(false), {once:true});
+    v.src = url; try { v.load(); } catch(e){ fin(false); }
   });
 }
 async function videoThumb(blob, at){
-  const url = URL.createObjectURL(blob);
+  let url = '';
+  try { url = URL.createObjectURL(blob); } catch(e){ return ''; }
   const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
-  const ready = new Promise(res => { const to = setTimeout(res, 2500); v.addEventListener('loadedmetadata', () => { clearTimeout(to); res(); }, {once:true}); v.addEventListener('error', () => { clearTimeout(to); res(); }, {once:true}); });
-  v.src = url; try { v.load(); } catch(e){}
-  await ready;
-  await new Promise(res => { const to = setTimeout(res, 900); v.addEventListener('seeked', () => { clearTimeout(to); res(); }, {once:true}); try { v.currentTime = at; } catch(e){ clearTimeout(to); res(); } });
-  let thumb = '';
-  try { if (v.videoWidth) thumb = makeThumbFromDrawable(v, v.videoWidth, v.videoHeight); } catch(e){}
-  try { v.removeAttribute('src'); v.load(); } catch(e){}
-  URL.revokeObjectURL(url);
-  return thumb;
+  try {
+    const ready = new Promise(res => { const to = setTimeout(res, 2500);
+      v.addEventListener('loadedmetadata', () => { clearTimeout(to); res(); }, {once:true});
+      v.addEventListener('error', () => { clearTimeout(to); res(); }, {once:true}); });
+    v.src = url; try { v.load(); } catch(e){}
+    await ready;
+    if (v.videoWidth && v.readyState >= 1){
+      await new Promise(res => { const to = setTimeout(res, 900);
+        v.addEventListener('seeked', () => { clearTimeout(to); res(); }, {once:true});
+        try { v.currentTime = at; } catch(e){ clearTimeout(to); res(); } });
+    }
+    let thumb = '';
+    try { if (v.videoWidth) thumb = makeThumbFromDrawable(v, v.videoWidth, v.videoHeight); } catch(e){}
+    return thumb;
+  } finally {
+    try { v.removeAttribute('src'); v.load(); } catch(e){}
+    try { URL.revokeObjectURL(url); } catch(e){}
+  }
+}
+/* 보관함(IndexedDB)에 컷 저장. iOS에서 File 원본 저장이 실패하면 바이트 복사본으로 한 번 더 시도한다.
+   IndexedDB 트랜잭션이 멈춰도 addFiles 전체가 영원히 대기하지 않도록 저장에도 시간 제한을 둔다. */
+async function ensureStored(clip){
+  const put = () => withTimeout(DB.put('clips', clip), 12000, 'timeout').catch(() => false);
+  try { if (await put()) return true; } catch(e){}
+  try {
+    if (clip.blob && typeof clip.blob.arrayBuffer === 'function'){
+      const buf = await withTimeout(clip.blob.arrayBuffer(), V_READ_TIMEOUT, 'timeout');
+      if (buf && buf.byteLength){
+        clip.blob = new Blob([buf], { type: clip.mime || clip.blob.type || '' });
+        clip.updatedAt = Date.now();
+        if (await put()) return true;
+      }
+    }
+  } catch(e){}
+  return false;
 }
 async function addFiles(fileList){
   const files = Array.from(fileList || []);
-  if (!files.length) return;
-  if (state.sheet) closeSheet();
-  toast('가져오는 중…');
-  let added = 0, skipped = 0;
-  for (const f of files){
-    const nm = f.name || '';
-    const isImg = (f.type || '').indexOf('image/') === 0 || /\.(png|jpe?g|webp|gif|heic|heif|bmp|avif)$/i.test(nm);
-    const isVid = (f.type || '').indexOf('video/') === 0 || /\.(mp4|mov|m4v|webm|mkv)$/i.test(nm);
-    try {
-      if (isImg){
-        const info = await probeImage(f);
-        const im = new Image();
-        await new Promise(res => { im.onload = res; im.onerror = res; im.src = info.url; });
-        const thumb = makeThumbFromDrawable(im, info.w, info.h);
-        URL.revokeObjectURL(info.url);
-        const clip = { id: uid('c'), projectId: state.proj.id, order: state.clips.length, createdAt: Date.now(), updatedAt: Date.now(),
-          kind:'image', name: nm ? nm.replace(/\.[^.]+$/, '') : '사진', blob: f, thumb, mime: f.type || 'image/jpeg',
-          dur: 3.0, motion: 'none', rot: 0, fit: 'fit' };
-        addClipRecord(clip); added++;
-      } else if (isVid){
-        const info = await probeVideo(f);
-        URL.revokeObjectURL(info.url);
-        if (!info.dur){ skipped++; continue; }
-        const srcDur = round1(info.dur);
-        const thumb = await videoThumb(f, Math.min(0.3, srcDur / 2));
-        const clip = { id: uid('c'), projectId: state.proj.id, order: state.clips.length, createdAt: Date.now(), updatedAt: Date.now(),
-          kind:'video', name: nm ? nm.replace(/\.[^.]+$/, '') : '영상', blob: f, thumb, mime: f.type || 'video/mp4',
-          srcDur, inT: 0, outT: Math.max(0.5, srcDur), motion: 'none', rot: 0, fit: 'fit' };
-        addClipRecord(clip); added++;
-      } else skipped++;
-    } catch(e){ skipped++; }
+  let keepInput = false, added = 0, skipped = 0, storeFailed = 0;
+  const reasons = [], shortReasons = [];
+  try {
+    if (!files.length){ toast('선택된 사진·영상이 없어요'); return; }
+    if (state.sheet) closeSheet();
+    toast('가져오는 중…', 15000);
+    // init()이 끝나기 전에 선택한 경우 잠깐 기다린다
+    for (let i = 0; !state.proj && i < 80; i++) await sleep(50);
+    if (!state.proj){ toast('앱 준비 중이에요 · 잠시 후 다시 시도해 주세요'); return; }
+    for (const f of files){
+      const nm = f.name || '';
+      const type = (f.type || '').toLowerCase();
+      const isImg = type.indexOf('image/') === 0 || /\.(png|jpe?g|webp|gif|heic|heif|bmp|avif)$/i.test(nm);
+      const isVid = type.indexOf('video/') === 0 || /\.(mp4|mov|m4v|webm|mkv)$/i.test(nm);
+      const short = nm ? nm.replace(/\.[^.]+$/, '') : '';
+      try {
+        if (isImg){
+          const made = await materializeMedia(f, 'image');
+          if (!made.blob || !made.blob.size) throw new Error('파일이 비어 있어요 · 다른 사진·영상으로 다시 시도해 주세요');
+          const dec = await decodeImageBlob(made.blob);
+          if (!dec.ok){
+            try { if (dec.url) URL.revokeObjectURL(dec.url); } catch(e){}
+            skipped++;
+            const heic = /heic|heif/i.test(type) || /\.(heic|heif)$/i.test(nm);
+            reasons.push(heic ? 'HEIC 사진은 이 브라우저에서 열 수 없어요' : '사진을 열 수 없어요 · 손상됐거나 지원하지 않는 형식이에요');
+            shortReasons.push(heic ? 'HEIC 미지원' : '사진 열 수 없음');
+            continue;
+          }
+          let thumb = '';
+          try { thumb = makeThumbFromDrawable(dec.im, dec.w, dec.h) || ''; } catch(e){}
+          try { if (dec.url) URL.revokeObjectURL(dec.url); } catch(e){}
+          try { if (dec.isBitmap && dec.im && dec.im.close) dec.im.close(); } catch(e){}
+          const clip = { id: uid('c'), projectId: state.proj.id, order: state.clips.length, createdAt: Date.now(), updatedAt: Date.now(),
+            kind:'image', name: short || '사진', blob: made.blob, thumb, mime: made.mime || 'image/jpeg',
+            dur: 3.0, motion: 'none', rot: 0, fit: 'fit' };
+          addClipRecord(clip, false); added++;
+          if (!made.cloned) keepInput = true; // 원본 File을 그대로 쓰는 경우 input을 비우지 않는다
+          if (!(await ensureStored(clip))) storeFailed++;
+        } else if (isVid){
+          const made = await materializeMedia(f, 'video');
+          if (!made.blob || !made.blob.size) throw new Error('파일이 비어 있어요 · 다른 사진·영상으로 다시 시도해 주세요');
+          const info = await probeVideo(made.blob);
+          try { URL.revokeObjectURL(info.url); } catch(e){}
+          if (!info.dur){
+            skipped++;
+            reasons.push('영상을 열 수 없어요 · 지원하지 않는 형식일 수 있어요');
+            shortReasons.push('영상 열 수 없음');
+            continue;
+          }
+          const srcDur = round1(info.dur);
+          let thumb = '';
+          try { thumb = await videoThumb(made.blob, Math.min(0.3, srcDur / 2)); } catch(e){}
+          const clip = { id: uid('c'), projectId: state.proj.id, order: state.clips.length, createdAt: Date.now(), updatedAt: Date.now(),
+            kind:'video', name: short || '영상', blob: made.blob, thumb, mime: made.mime || 'video/mp4',
+            srcDur, inT: 0, outT: Math.max(0.5, srcDur), motion: 'none', rot: 0, fit: 'fit' };
+          addClipRecord(clip, false); added++;
+          if (!made.cloned) keepInput = true;
+          if (!(await ensureStored(clip))) storeFailed++;
+        } else {
+          skipped++;
+          reasons.push('영상·사진 파일만 추가할 수 있어요');
+          shortReasons.push('형식 아님');
+        }
+      } catch(e){
+        skipped++;
+        const m = (e && e.message) ? e.message : '';
+        reasons.push(m && /[가-힣]/.test(m) ? m : '파일을 읽지 못했어요 · 다시 선택해 주세요');
+        shortReasons.push('읽기 실패');
+      }
+    }
+    if (!added){
+      toast(reasons[0] || '추가할 수 있는 영상·사진이 없어요');
+      return;
+    }
+    const last = state.clips[state.clips.length - 1];
+    state.selected = last ? last.id : null;
+    state.current = last ? clamp(cumStarts()[state.clips.length - 1] + 0.3, 0, totalDur()) : 0;
+    refresh();
+    let msg = `${added}개 추가했어요`;
+    if (skipped) msg += ` · ${skipped}개 건너뜀` + (shortReasons[0] ? ` (${shortReasons[0]})` : '');
+    if (storeFailed) msg += ` · ${storeFailed}개는 보관함에 저장하지 못했어요`;
+    toast(msg);
+  } catch(err){
+    console.warn('addFiles failed', err);
+    toast('사진·영상을 추가하지 못했어요 · 다시 시도해 주세요');
+  } finally {
+    // 모든 파일을 읽어 복사본으로 옮긴 뒤에만 input을 비운다. (같은 사진을 다시 골라도 change가 뜨도록)
+    if (!keepInput){ try { fileInput.value = ''; } catch(e){} }
   }
-  if (!added){ toast('추가할 수 있는 영상·사진이 없어요'); return; }
-  const last = state.clips[state.clips.length - 1];
-  state.selected = last ? last.id : null;
-  state.current = last ? clamp(cumStarts()[state.clips.length - 1] + 0.3, 0, totalDur()) : 0;
-  refresh();
-  toast(`${added}개 추가했어요${skipped ? ` · ${skipped}개는 건너뜀` : ''}`);
 }
 
 async function fetchSampleClip(def){
@@ -2961,9 +3109,10 @@ $('#btnPjt').addEventListener('click', () => { openSheet('project'); });
 $('#btnEmptyAdd').addEventListener('click', () => { fileInput.click(); });
 $('#btnEmptySample').addEventListener('click', () => { loadSample(); });
 fileInput.addEventListener('change', () => {
+  // iOS Safari/WKWebView: 여기서 fileInput.value를 먼저 비우면 선택한 File을 읽을 수 없게 된다.
+  // 비우는 건 addFiles가 파일을 모두 읽고 복사본을 만든 뒤 finally에서 한다.
   const fs = Array.from(fileInput.files || []);
-  fileInput.value = '';
-  addFiles(fs);
+  addFiles(fs).catch(err => { console.warn('addFiles failed', err); try { fileInput.value = ''; } catch(e){} toast('사진·영상을 추가하지 못했어요 · 다시 시도해 주세요'); });
 });
 
 btnRes.addEventListener('click', e => {

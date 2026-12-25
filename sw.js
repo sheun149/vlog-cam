@@ -2,7 +2,7 @@
    - 화면(HTML)은 네트워크 우선 → 새로 배포하면 바로 반영
    - 아이콘·폰트·샘플 컷은 캐시 우선 → 오프라인에서도 실행
    - 캐시 이름의 버전을 올리면 예전 캐시는 자동 삭제 */
-var VERSION = 'vlogcam-2026-12-25-v4';
+var VERSION = 'vlogcam-2026-12-25-v5';
 var CORE = [
   './',
   './index.html',
@@ -50,9 +50,12 @@ self.addEventListener('fetch', function(e){
   var isPage = req.mode === 'navigate' || (req.headers.get('accept') || '').indexOf('text/html') >= 0;
   if (isPage){
     e.respondWith(
-      fetch(req).then(function(res){
-        var copy = res.clone();
-        caches.open(VERSION).then(function(c){ c.put('./index.html', copy); });
+      // 네트워크 우선 + HTTP 캐시도 건너뛰어 새로 배포한 index.html이 첫 새로고침에 바로 내려오게 한다
+      fetch(req, { cache: 'no-store' }).then(function(res){
+        if (res && res.ok && res.type === 'basic'){
+          var copy = res.clone();
+          caches.open(VERSION).then(function(c){ c.put('./index.html', copy); });
+        }
         return res;
       }).catch(function(){
         return caches.match(req).then(function(hit){ return hit || caches.match('./index.html'); });
