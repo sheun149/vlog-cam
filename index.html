@@ -339,7 +339,8 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radiu
 .ordrow button{flex:1;height:38px;border-radius:8px;background:#141416;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);font-size:11.5px;font-weight:600;color:#C6C6CE}
 .ordrow button:disabled{opacity:.3}
 .ordrow button:hover{background:#1C1C20;color:#fff}
-.fileinput{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.file-btn{position:relative;overflow:hidden;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.file-btn>input[type="file"]{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px;cursor:pointer;pointer-events:auto;margin:0;padding:0;border:0}
 
 /* toast */
 .toast{position:fixed;left:50%;bottom:calc(76px + env(safe-area-inset-bottom));transform:translate(-50%,8px);background:#1D1D21;
@@ -463,7 +464,6 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radiu
 </svg>
 
 <div class="app" id="app">
-  <input type="file" id="fileInput" class="fileinput" accept="video/*,image/*" multiple tabindex="-1" aria-hidden="true">
 
   <header class="topbar">
     <button class="iconbtn top-close" id="btnClose" aria-label="프로젝트 보관함"><svg class="ic"><use href="#i-x"/></svg></button>
@@ -507,7 +507,7 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radiu
         <div class="empty-ic"><svg class="ic"><use href="#i-film"/></svg></div>
         <div class="empty-title">영상과 사진으로 브이로그를 만들어 보세요</div>
         <div class="empty-sub">컷을 자르고 이어 붙여 자막·날짜·음악·필터를 얹으면 한 편의 세로 영상으로 저장돼요.</div>
-        <button class="btn-primary" id="btnEmptyAdd"><svg class="ic"><use href="#i-plus"/></svg>내 영상·사진 추가</button>
+        <label class="btn-primary file-btn" id="btnEmptyAdd"><svg class="ic"><use href="#i-plus"/></svg>내 영상·사진 추가<input type="file" class="file-native" accept="image/*,video/*" multiple></label>
         <button class="btn-ghost" id="btnEmptySample"><svg class="ic"><use href="#i-image"/></svg>샘플로 체험하기</button>
       </div>
       <button class="fs-close" id="btnFsClose" aria-label="전체 화면 닫기"><svg class="ic"><use href="#i-x"/></svg></button>
@@ -1070,7 +1070,7 @@ const stageWrap = $('#stageWrap');
 const btnPlay = $('#btnPlay'), btnUndo = $('#btnUndo'), btnRedo = $('#btnRedo'), btnFs = $('#btnFs');
 const btnRes = $('#btnRes'), resMenu = $('#resMenu'), resLabel = $('#resLabel'), btnExport = $('#btnExport');
 const tcNow = $('#tcNow'), tcTotal = $('#tcTotal'), pjtMeta = $('#pjtMeta'), pjtTitle = $('#pjtTitle');
-const btnMute = $('#btnMute'), toastEl = $('#toast'), fileInput = $('#fileInput');
+const btnMute = $('#btnMute'), toastEl = $('#toast');
 const resObs = {};
 
 /* ═══════════ 헬퍼 ═══════════ */
@@ -2244,14 +2244,14 @@ const SHEETS = {
       <div class="cap" style="margin-top:16px">프로젝트 보관함</div>
       <div class="orderwrap"><div class="orderlist">${projRows}</div></div>
       <div class="newproj"><input class="tinput" id="newProjName" type="text" maxlength="24" placeholder="새 프로젝트 이름" aria-label="새 프로젝트 이름"><button class="mini on" data-act="new-proj">만들기</button></div>
-      <div class="simnote" style="margin-top:10px"><span class="dot"></span>모든 편집은 이 기기의 보관함(shardee-vlog-db)에 자동 저장돼요</div>
+      <div class="simnote" style="margin-top:10px"><span class="dot"></span>모든 편집은 이 기기의 보관함(shardee-vlog-db)에 자동 저장돼요 · v6</div>
     `;
     return { title: '프로젝트', body };
   },
   add(){
     const body = `
       <div class="photoline">사진 보관함이나 파일 앱에서 영상·사진을 한 번에 여러 개 고를 수 있어요.</div>
-      <button class="btn-primary" data-act="pick-files" style="margin-top:6px">${ic('plus')}내 영상·사진 추가</button>
+      <label class="btn-primary file-btn" style="margin-top:6px">${ic('plus')}내 영상·사진 추가<input type="file" class="file-native" accept="image/*,video/*" multiple></label>
       <div class="cap" style="margin-top:14px">샘플 컷 · 탭하면 2.0초 사진 컷으로 추가</div>
       <div class="librow">${LIB.map((it, i) => `<button class="libitem" data-add="${i}"><img src="${it.img}" alt=""><span>${esc(it.name)}</span></button>`).join('')}</div>
       <button class="btn-ghost" data-act="load-sample" style="margin-top:8px">${ic('film')}샘플 5컷으로 체험하기 (영상 3 + 사진 2 · 13.0초)</button>
@@ -2543,13 +2543,33 @@ async function materializeMedia(file, kind){
   const cap = kind === 'video' ? VIDEO_CLONE_CAP : IMG_CLONE_CAP;
   if (typeof file.arrayBuffer !== 'function') return { blob: file, mime, cloned: false };
   if (size && size > cap) return { blob: file, mime, cloned: false };
-  let buf;
+  const readMs = kind === 'video' ? V_READ_TIMEOUT : 15000;
+  let buf = null, readErr = null;
   try {
-    buf = await withTimeout(file.arrayBuffer(), kind === 'video' ? V_READ_TIMEOUT : 15000, 'timeout');
+    buf = await withTimeout(file.arrayBuffer(), readMs, 'timeout');
   } catch(e){
-    throw new Error('파일을 읽지 못했어요 · 다시 선택해 주세요');
+    readErr = e; buf = null;
   }
-  if (!buf || !buf.byteLength) throw new Error('파일이 비어 있어요 · 다른 사진·영상으로 다시 시도해 주세요');
+  if (!buf || !buf.byteLength){
+    // 구형·일부 iOS WKWebView: file.arrayBuffer() 실패/타임아웃 → FileReader 1회 폴백
+    try {
+      if (typeof FileReader !== 'undefined'){
+        const fb = await withTimeout(new Promise((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(fr.result);
+          fr.onerror = () => rej(fr.error || new Error('read'));
+          fr.onabort = () => rej(new Error('abort'));
+          fr.readAsArrayBuffer(file);
+        }), readMs, 'timeout');
+        if (fb && fb.byteLength){ buf = fb; readErr = null; }
+        else if (!readErr) buf = fb;
+      }
+    } catch(e){ /* FileReader도 실패하면 아래에서 안내 */ }
+  }
+  if (!buf || !buf.byteLength){
+    if (readErr) throw new Error('파일을 읽지 못했어요 · 다시 선택해 주세요');
+    throw new Error('파일이 비어 있어요 · 다른 사진·영상으로 다시 시도해 주세요');
+  }
   return { blob: new Blob([buf], { type: mime }), mime, cloned: true };
 }
 /* 이미지는 딱 한 번만 디코드한다. <img>가 실패하면 createImageBitmap으로 한 번 더 시도한다.
@@ -2642,7 +2662,7 @@ async function ensureStored(clip){
   } catch(e){}
   return false;
 }
-async function addFiles(fileList){
+async function addFiles(fileList, srcInput){
   const files = Array.from(fileList || []);
   let keepInput = false, added = 0, skipped = 0, storeFailed = 0;
   const reasons = [], shortReasons = [];
@@ -2731,7 +2751,8 @@ async function addFiles(fileList){
     toast('사진·영상을 추가하지 못했어요 · 다시 시도해 주세요');
   } finally {
     // 모든 파일을 읽어 복사본으로 옮긴 뒤에만 input을 비운다. (같은 사진을 다시 골라도 change가 뜨도록)
-    if (!keepInput){ try { fileInput.value = ''; } catch(e){} }
+    // 아주 큰 영상처럼 원본 File을 그대로 쓰는 경우(keepInput)에는 비우지 않는다.
+    if (!keepInput && srcInput){ try { srcInput.value = ''; } catch(e){} }
   }
 }
 
@@ -2911,7 +2932,6 @@ sheetBody.addEventListener('click', e => {
   if (ds.act === 'again'){ doAgain(); return; }
   if (ds.act === 'apply-all'){ applyPhotosAll(); return; }
   if (ds.act === 'open-export'){ openSheet('export'); return; }
-  if (ds.act === 'pick-files'){ fileInput.click(); return; }
   if (ds.act === 'load-sample'){ loadSample(); return; }
   if (ds.act === 'new-proj'){ const inp = $('#newProjName'); createProject(inp ? inp.value : ''); return; }
 });
@@ -3106,14 +3126,74 @@ btnExport.addEventListener('click', () => {
 });
 $('#btnClose').addEventListener('click', () => { openSheet('project'); });
 $('#btnPjt').addEventListener('click', () => { openSheet('project'); });
-$('#btnEmptyAdd').addEventListener('click', () => { fileInput.click(); });
+// 빈 화면 버튼(#btnEmptyAdd)은 <label>+<input type="file">로 직접 탭 → 피커 열림 (JS .click() 우회 없음)
 $('#btnEmptySample').addEventListener('click', () => { loadSample(); });
-fileInput.addEventListener('change', () => {
-  // iOS Safari/WKWebView: 여기서 fileInput.value를 먼저 비우면 선택한 File을 읽을 수 없게 된다.
-  // 비우는 건 addFiles가 파일을 모두 읽고 복사본을 만든 뒤 finally에서 한다.
-  const fs = Array.from(fileInput.files || []);
-  addFiles(fs).catch(err => { console.warn('addFiles failed', err); try { fileInput.value = ''; } catch(e){} toast('사진·영상을 추가하지 못했어요 · 다시 시도해 주세요'); });
+
+/* ── 파일 선택(input.file-native) — iOS 홈 화면 앱(standalone) 대응 ──
+   <label class="btn-primary file-btn">이 버튼 전체를 덮는 input에 실제 사용자 탭이 직접 들어오게 한다.
+   change·input 둘 다 받고(짧은 중복 가드), 피커에서 돌아왔을 때 change가 누락되면 focus 복귀 1.2초 뒤 files를 자동 처리한다. */
+const pickBusy = new WeakSet();
+const pickRecent = new WeakMap(); // input → { sig, at, doneAt }
+let pickPending = null, pickWatchTimer = 0;
+function inputSig(input){
+  try { return Array.from(input.files || []).map(f => [f.name, f.size, f.lastModified].join(':')).join('|'); } catch(e){ return ''; }
+}
+function runFileInput(input, opts){
+  opts = opts || {};
+  if (!input) return;
+  if (pickPending && pickPending.input === input) pickPending = null;
+  clearTimeout(pickWatchTimer);
+  if (pickBusy.has(input)) return;
+  const fs = Array.from(input.files || []);
+  const sig = inputSig(input);
+  const now = Date.now();
+  const rc = pickRecent.get(input);
+  if (!opts.fromWatch && rc){
+    if (rc.sig === sig && (now - rc.at) < 400) return;             // input+change 중복
+    if (!fs.length && rc.doneAt && (now - rc.doneAt) < 800) return; // 처리 직후 뒤늦은 빈 이벤트
+  }
+  if (!fs.length){ if (!opts.silent) toast('선택된 사진·영상이 없어요'); return; }
+  pickBusy.add(input);
+  pickRecent.set(input, { sig, at: now, doneAt: 0 });
+  toast('가져오는 중…', 15000);
+  Promise.resolve(addFiles(fs, input)).catch(err => {
+    console.warn('addFiles failed', err);
+    try { input.value = ''; } catch(e){}
+    toast('사진·영상을 추가하지 못했어요 · 다시 시도해 주세요');
+  }).finally(() => {
+    pickBusy.delete(input);
+    const r2 = pickRecent.get(input); if (r2) r2.doneAt = Date.now();
+  });
+}
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t && t.matches && t.matches('input[type="file"].file-native')) runFileInput(t);
 });
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t && t.matches && t.matches('input[type="file"].file-native')) runFileInput(t);
+});
+// 피커가 열린 순간을 기억해 둔다 (탭한 input/버튼)
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (!t || !t.closest) return;
+  let inp = t.closest('input.file-native');
+  if (!inp){ const lbl = t.closest('label.file-btn'); if (lbl) inp = lbl.querySelector('input.file-native'); }
+  if (inp){ pickPending = { input: inp, sig: inputSig(inp), at: Date.now() }; clearTimeout(pickWatchTimer); }
+}, true);
+function schedulePickWatch(){
+  if (!pickPending) return;
+  clearTimeout(pickWatchTimer);
+  pickWatchTimer = setTimeout(() => {
+    const p = pickPending; pickPending = null;
+    if (!p || !p.input || pickBusy.has(p.input)) return;
+    const curSig = inputSig(p.input);
+    if (!curSig || curSig === p.sig) return; // 취소(files.length===0) 또는 새 선택 없음 → 조용히 종료
+    runFileInput(p.input, { fromWatch: true });
+  }, 1200);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') schedulePickWatch(); });
+window.addEventListener('focus', schedulePickWatch);
 
 btnRes.addEventListener('click', e => {
   e.stopPropagation();
@@ -3151,8 +3231,16 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 function registerSW(){
   if (!('serviceWorker' in navigator)) return;
-  const go = () => { try { navigator.serviceWorker.register('./sw.js').catch(() => {}); } catch(e){} };
+  let reg = null;
+  const checkUpdate = () => { if (!reg) return; try { const p = reg.update(); if (p && p.catch) p.catch(() => {}); } catch(e){} };
+  const go = () => {
+    try {
+      navigator.serviceWorker.register('./sw.js').then(r => { reg = r; checkUpdate(); }).catch(() => {});
+    } catch(e){}
+  };
   if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
+  // 앱으로 돌아올 때마다 새 배포가 있는지 확인한다 (강제 새로고침은 하지 않음 — 편집 중 데이터 손실 방지)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
 }
 
 async function init(){

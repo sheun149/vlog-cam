@@ -11,7 +11,7 @@ v3 시안(CapCut Pro · VN 스타일 순수 블랙 플랫 UI)을 그대로 구�
 |---|---|
 | `index.html` | 앱 전체 (화면·스타일·로직 내장) |
 | `manifest.json` | PWA 매니페스트 (이름: 브이로그 스튜디오, 테마 `#000000`) |
-| `sw.js` | 서비스 워커 — 캐시 `vlogcam-2026-12-25-v5` (HTML 네트워크 우선 + HTTP 캐시 무시 · 자산 캐시 우선 · 오래된 캐시 자동 삭제) |
+| `sw.js` | 서비스 워커 — 캐시 `vlogcam-2026-12-26-v6` (HTML 네트워크 우선 + HTTP 캐시 무시 · 자산 캐시 우선 · 오래된 캐시 자동 삭제) |
 | `favicon.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png` | 앱 아이콘 (1안 PNG) |
 | `assets/fonts/PretendardVariable.woff2` | Pretendard 가변 폰트 |
 | `assets/clips/*.jpg` | 샘플 컷 사진 5장 (756×1344, 9:16) |
@@ -37,7 +37,7 @@ v3 시안(CapCut Pro · VN 스타일 순수 블랙 플랫 UI)을 그대로 구�
 
 ## 실제 동작 (시뮬레이션 없음)
 
-- **내 영상·사진 추가**: `<input type="file" accept="video/*,image/*" multiple>` — 아이폰 사진 보관함/파일 앱에서 여러 개 선택 가능. 사진은 3.0초 기본, 영상은 원본 전체 길이로 추가되고 썸네일 자동 생성. 선택한 파일은 **바이트를 먼저 새 Blob 복사본으로 읽은 뒤** `input.value`를 비우고(아이폰 Safari/WKWebView에서 파일 핸들이 무효화되지 않도록), 이미지는 한 번만 디코드 + 6초 시간 제한(`createImageBitmap` 2차 시도), 보관함(IndexedDB) 저장이 실패하면 복사본으로 재시도하고 실패 사유를 토스트로 안내
+- **내 영상·사진 추가**: `<label class="btn-primary file-btn">` 버튼 전체를 덮는 `<input type="file" accept="image/*,video/*" multiple>` — 아이폰 사진 보관함/파일 앱에서 여러 개 선택 가능. 사진은 3.0초 기본, 영상은 원본 전체 길이로 추가되고 썸네일 자동 생성. 선택한 파일은 **바이트를 먼저 새 Blob 복사본으로 읽은 뒤** `input.value`를 비우고(아이폰 Safari/WKWebView에서 파일 핸들이 무효화되지 않도록), 이미지는 한 번만 디코드 + 6초 시간 제한(`createImageBitmap` 2차 시도), 보관함(IndexedDB) 저장이 실패하면 복사본으로 재시도하고 실패 사유를 토스트로 안내
 - **첫 화면**: 빈 프로젝트에서 `내 영상·사진 추가` + `샘플로 체험하기`(사진 2 + 영상 3 = 13.0초, v3 시안과 동일한 5컷) 버튼
 - **구간 자르기(영상)**: 시트에서 12프레임 실제 필름스트립(원본 영상에서 추출) 핸들 드래그로 시작/끝 조절, `1초·2초·3초` 미니 버튼, 타임라인 선택 컷의 좌우 핸들로도 조절, `이 구간 또 추가하기`(같은 영상의 다른 구간을 다음 컷으로), `또 추가`·`복제`
 - **사진 노출 시간**: `1·2·3·5초` 세그먼트 + `0.5~10초` 슬라이더·직접 입력(16px), `미세 줌인` 스위치(움직임 시트에서 줌인/줌아웃/없음), `전체 사진 적용`
@@ -58,8 +58,9 @@ v3 시안(CapCut Pro · VN 스타일 순수 블랙 플랫 UI)을 그대로 구�
 - 미리보기 `<video>`에 `playsinline` · `webkit-playsinline`, 입력칸·숫자·날짜 입력 `font-size 16px`(포커스 확대 방지)
 - 헤더·컨트롤·도크·핸들 등 터치 영역 44px 이상
 - 페이지 안에 안드로이드 전용 문구 없음
-- 서비스 워커 캐시 버전 `vlogcam-2026-12-25-v5` — 예전 캐시(`vlogcam-2026-12-25-v4`·`vlogcam-2026-12-21-v3` 등)는 활성화 시 자동 삭제. 화면(HTML)은 `cache: 'no-store'` 네트워크 우선이라 새로 배포하면 첫 새로고침에 바로 반영
+- 서비스 워커 캐시 버전 `vlogcam-2026-12-26-v6` — 예전 캐시(`vlogcam-2026-12-25-v5`·`vlogcam-2026-12-25-v4`·`vlogcam-2026-12-21-v3` 등)는 활성화 시 자동 삭제. 화면(HTML)은 `cache: 'no-store'` 네트워크 우선이라 새로 배포하면 첫 새로고침에 바로 반영
 - 사진·영상 선택(`change`) 시 `input.value`를 읽기 전에 비우지 않고 `addFiles`가 끝난 뒤에 비운다 — 아이폰에서 "완료"를 눌러도 아무 반응이 없던 버그 수정(2026-12-25)
+- 파일 선택은 `<label>`+직접 탭 가능한 `<input type="file">`(버튼 100% 덮음 · `pointer-events:auto`), `change`·`input` 둘 다 수신 + 피커 복귀(`visibilitychange`/`focus`) 1.2초 안전망 — iOS 홈 화면 앱(standalone)에서 사진 추가 시 아무 반응이 없던 문제 수정(2026-12-26, v6)
 
 ## 검증 (`work/vlog-cam-v3-verify/verify.py`)
 
@@ -75,6 +76,17 @@ Playwright Chromium으로 로컬 서버(`python3 -m http.server`)를 띄워 검�
 Playwright Chromium iPhone 390×844(iPhone UA·터치·DPR 2)에서 **60개 항목 전부 통과**, 콘솔·페이지 에러 0.
 빈 상태 버튼·`추가` 시트 버튼 경로, JPEG/PNG/MP4 여러 개, 빈 MIME `.JPG`, 같은 파일 연속 두 번, 깨진 HEIC/JPG/MP4(멈추지 않고 안내 토스트), IndexedDB 저장 1회 실패 후 복사본 재시도·계속 실패 시 토스트, 새로고침 후 복원, 데스크톱 1280×800 포함. 파일 읽기 시점에 `input.value`가 비어 있지 않음을 훅으로 확인.
 검증 스크린샷: `downloads/vlog-cam-photo-added.png`
+
+## 변경 이력
+
+### v6 — 2026-12-26 · iOS 홈 화면 앱 사진 추가 무반응 근본 수정
+
+- **직접 탭 가능한 파일 input**: 숨겨 둔 1×1 `pointer-events:none` `#fileInput`을 없애고, 빈 화면 `내 영상·사진 추가`(`#btnEmptyAdd`)와 추가 시트(`add`)의 같은 버튼을 `<label class="btn-primary file-btn">…<input type="file" class="file-native" accept="image/*,video/*" multiple></label>`로 교체. input이 버튼 전체(100%)를 덮어 실제 사용자 탭이 input에 직접 전달된다(JS `.click()` 우회 제거, `tabindex="-1"`·`aria-hidden="true"`·`pointer-events:none` 제거). 버튼 디자인은 기존 `.btn-primary` 그대로.
+- **change + input 이중 수신 + 중복 가드**: 이벤트가 오면 즉시 `가져오는 중…` 토스트(0개면 `선택된 사진·영상이 없어요`). 원본 File 복사가 끝난 뒤에만 해당 input의 `value`를 비우고, 원본 File을 그대로 쓰는 큰 영상(`keepInput`)은 비우지 않는다.
+- **피커 복귀 안전망**: 파일 선택을 위해 피커가 열렸다가 앱으로 돌아왔는데(`visibilitychange` visible / `window focus`) 1.2초 안에 `change`/`input`이 오지 않고 `input.files`에 새 파일이 있으면 자동으로 `addFiles` 실행. 단순 취소(`files.length === 0`)는 조용히 종료.
+- **`materializeMedia` FileReader 폴백**: `file.arrayBuffer()`가 실패하거나 타임아웃이면 `FileReader.readAsArrayBuffer(file)`로 1회 재시도(구형/일부 iOS WKWebView 방어).
+- **버전 확인**: 프로젝트 보관함 시트 `.simnote` 끝에 작게 `· v6` 표시. `registerSW()`가 `load` 직후와 `visibilitychange`(visible)마다 `reg.update()`를 호출(강제 새로고침 없음). `sw.js` `VERSION` = `vlogcam-2026-12-26-v6`.
+- **검증**: `work/vlog-cam-v6-verify/verify.py` — Playwright Chromium 390×844·360×800 및 라이브, 결과는 `work/vlog-cam-v6-verify/verify-report.json`.
 
 ## 스크린샷 (`downloads/vlog-cam-v3-live/`)
 
